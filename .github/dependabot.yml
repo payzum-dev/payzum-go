@@ -1,13 +1,21 @@
 version: 2
+
+# Dependency updates are grouped and monthly: a fresh supply-chain-sensitive SDK
+# should not accumulate fifteen single-bump PRs the week it is published, and a
+# major bump of an action deserves a read of its changelog rather than a
+# rubber stamp. Security updates still open immediately.
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 2
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns: ['*']
