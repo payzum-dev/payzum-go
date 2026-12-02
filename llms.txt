@@ -1,0 +1,47 @@
+# payzum-go (Go SDK)
+
+> Official Go SDK for Payzum — non-custodial crypto and stablecoin payments.
+> Signature header names and algorithms are fixed internally so they cannot be
+> misconfigured.
+
+Install: `go get github.com/payzum-dev/payzum-go` (Go 1.22+, zero dependencies)
+
+## Start here
+- README.md — six sections: charge, notify, statuses, errors, exact amounts, testing
+- https://merchant.payzum.com/llms-full.txt — the API quickstarts are its §0
+- https://merchant.payzum.com/docs
+
+## What the SDK guarantees
+- **Three webhook families, fixed headers**: payment IPN = HMAC-SHA-512 over the
+  RAW body in `x-nowpayments-sig`; CoinPayments IPN = HMAC-SHA-512 in `HMAC`,
+  form-urlencoded; mass payout = HMAC-SHA-256 in `X-Payzum-Signature`, body as
+  sent. Do NOT swap them: 20 of 21 cart plugins read the mass-payout header for a
+  payment IPN and never settled an order.
+- **10-minute replay window** on the signed `event_at`, guarded in both
+  directions. A payload without a timestamp is rejected.
+- **Deduplicate on the signed `event_id` inside the body**, via
+  `webhooks.EventIDFromPayload`. The `x-payzum-event-id` header is NOT signed,
+  so it is a hint only; the payment-IPN and mass-payout verifiers reject a
+  delivery whose header disagrees with the signed id. Retries reuse the id.
+- **Exact decimals**: every number decodes to its source text; `price_amount`
+  goes out as a JSON number with every supplied digit.
+- **Create is never retried without an Idempotency-Key**; with one it waits out
+  the ~60 s consistency window first. `Client.ConsistencyWindow()` exposes it.
+- **16 error codes, exactly 3 retryable** (`RATE_LIMIT_EXCEEDED`,
+  `INTERNAL_ERROR`, `RATE_PROVIDER_DOWN`). `QUOTA_EXCEEDED` is a 429 and is NOT
+  retryable.
+- **Five statuses** (`waiting`, `partially_paid`, `finished`, `expired`,
+  `failed`) plus `FromBuyer` for `pending`/`partial`/`paid`/`overpaid`/`expired`/
+  `cancelled`. Unknown values error instead of guessing.
+- **Five IPN event types**, including `wrong_token_received` and
+  `suspicious_token_received`.
+
+## Environments
+- Production: `https://merchant.payzum.com` (`payzum.New(key)`)
+- Staging: `https://staging.payzum.com` (`payzum.NewSandbox(key)`) — isolated
+  data and **separate API keys**
+- `api.payzum.com` does NOT serve the API.
+
+## Siblings
+- payzum-php, payzum-node, payzum-python, payzum-rust
+- payzum-openapi — the OpenAPI 3.1 contract and the shared webhook vectors

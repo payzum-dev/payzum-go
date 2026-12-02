@@ -1,0 +1,30 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  # The v2 "standard" set (errcheck, govet, ineffassign, staticcheck, unused)
+  # is on by default; these are added on top.
+  enable:
+    - errorlint
+    - gosec
+    - revive
+    - bodyclose
+    - noctx
+    - sqlclosecheck
+    - unconvert
+    - whitespace
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Tests deliberately build bad inputs.
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt
