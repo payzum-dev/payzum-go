@@ -1,0 +1,83 @@
+name: Release
+
+# Publishing is only ever triggered by a signed tag, and the job refuses to run
+# if the tag is not verified. Consumers verify the attestation with:
+#   gh attestation verify --repo payzum-dev/payzum-go <artifact>
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify-tag:
+    name: Refuse unsigned tags
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The ref points at the tag object; the signature verdict lives on
+          # the tag itself, so dereference it first.
+          tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')
+          verified=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.verification.verified')
+          echo "verified=$verified" >> "$GITHUB_OUTPUT"
+          test "$verified" = "true" || { echo "tag is not signed/verified"; exit 1; }
+
+  release:
+    needs: verify-tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+          cache: true
+
+      - name: Test the tagged tree before publishing
+        run: go test -race ./...
+
+      - name: Build the module archive
+        run: |
+          git archive --format=zip --prefix="payzum-go-${GITHUB_REF_NAME}/" \
+            -o "payzum-go-${GITHUB_REF_NAME}.zip" "$GITHUB_REF_NAME"
+
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: payzum-go-${{ github.ref_name }}.zip
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "payzum-go-${GITHUB_REF_NAME}.zip" \
+            --repo "${{ github.repository }}" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "See CHANGELOG.md"
+
+      # Ask the proxy for the tag so the first `go get` does not wait on it.
+      # Run from a scratch directory: inside this module, `go list -m` resolves
+      # the main module instead of fetching the published version.
+      - name: Warm the Go module proxy
+        run: |
+          cd "$(mktemp -d)"
+          for _ in $(seq 1 10); do
+            GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod \
+              go list -m "github.com/payzum-dev/payzum-go@${GITHUB_REF_NAME}" && exit 0
+            sleep 6
+          done
+          echo "proxy did not pick the tag up in time"; exit 1

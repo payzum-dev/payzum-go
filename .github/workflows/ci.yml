@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege at the top; each job that needs more asks for it explicitly.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: format, vet, staticcheck, golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+          cache: true
+
+      - name: gofmt
+        run: |
+          gofmt -l . | tee /tmp/unformatted
+          test ! -s /tmp/unformatted
+
+      - run: go vet ./...
+
+      # Pinned, not @latest: an unpinned module runs arbitrary code in CI on
+      # every push. Bump these together with the Go toolchain: an analyser
+      # older than the compiler cannot read its export data and crashes.
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+
+  test:
+    name: test (Go ${{ matrix.go }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor declared in go.mod, the versions between, and current.
+        go: ['1.22.x', '1.24.x', 'stable']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: true
+
+      - name: Test with the race detector
+        run: |
+          packages=$(go list ./... | grep -v /examples/)
+          go test -race -shuffle=on -coverprofile=coverage.out -covermode=atomic $packages
+
+      - name: Coverage floor (85%)
+        run: |
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ {sub(/%/,"",$3); print $3}')
+          echo "total coverage: ${total}%"
+          awk -v t="$total" 'BEGIN { exit (t >= 85 ? 0 : 1) }' || { echo "coverage below 85%"; exit 1; }
+
+  fuzz:
+    name: fuzz (short)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+          cache: true
+      - run: go test -run '^$' -fuzz FuzzVerifyPaymentIPN -fuzztime 30s ./webhooks
+
+  conformance:
+    name: cross-language conformance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the SDK
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: sdks/payzum-go
+          persist-credentials: false
+
+      - name: Check out the conformance harness
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: payzum-dev/payzum-conformance
+          # A tag, not the default branch: a change to the harness would
+          # otherwise silently rewrite conformance verdicts. Bump deliberately.
+          ref: v0.1.0
+          path: sdks/payzum-conformance
+          persist-credentials: false
+
+      - name: Check out the shared vectors
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: payzum-dev/payzum-openapi
+          path: sdks/payzum-openapi
+          persist-credentials: false
+
+      - uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: stable
+          cache: true
+          cache-dependency-path: sdks/payzum-go/go.mod
+
+      - name: Run the Go runner against the fake API
+        working-directory: sdks/payzum-conformance
+        env:
+          CONFORMANCE_SDKS_ROOT: ${{ github.workspace }}/sdks
+          CONFORMANCE_CA: ${{ github.workspace }}/sdks/payzum-conformance/certs/ca.crt
+          CONFORMANCE_URL: https://localhost:8443
+        run: |
+          ./certs/gen.sh
+          node server/server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 1 50); do
+            curl -sS --cacert "$CONFORMANCE_CA" "$CONFORMANCE_URL/v1/status" >/dev/null 2>&1 && break
+            sleep 0.2
+          done
+          # The runner exits non-zero on any failing check, which fails the job;
+          # compare.mjs then double-checks the report itself.
+          ( cd runners/go && go run . ) > "$RUNNER_TEMP/go.json"
+          node compare.mjs "$RUNNER_TEMP/go.json"
