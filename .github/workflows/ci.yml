@@ -106,7 +106,7 @@ jobs:
           repository: payzum-dev/payzum-conformance
           # A tag, not the default branch: a change to the harness would
           # otherwise silently rewrite conformance verdicts. Bump deliberately.
-          ref: v0.1.1
+          ref: v0.1.2
           path: sdks/payzum-conformance
           persist-credentials: false
 
