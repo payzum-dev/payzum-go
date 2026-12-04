@@ -5,6 +5,10 @@ the four things that break payment integrations: webhook signature
 verification, exact decimal amounts, the retry policy, and the status
 vocabulary.
 
+**Docs** · https://merchant.payzum.com/docs  
+**Site** · https://payzum.com  
+**Agent index** · https://merchant.payzum.com/llms.txt
+
 ```bash
 go get github.com/payzum-dev/payzum-go
 ```
