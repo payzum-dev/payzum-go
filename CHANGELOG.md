@@ -4,6 +4,13 @@ All notable changes to the Payzum Go SDK are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] — 2026-12-07
+
+### Changed
+- The README links the documentation, the site and the agent index
+  (`llms.txt`), so the pkg.go.dev page carries them. Nothing in the library
+  changed.
+
 ## [0.1.0] — 2026-12-02
 
 ### Added

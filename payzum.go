@@ -29,7 +29,7 @@ import (
 )
 
 // Version of the SDK, mirrored in the User-Agent.
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 // Base URL of the production API. Note that api.payzum.com does NOT serve the
 // API; this host does.
